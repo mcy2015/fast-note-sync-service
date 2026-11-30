@@ -450,6 +450,16 @@ func (h *FileWSHandler) FileDelete(c *pkgapp.WebsocketClient, msg *pkgapp.WebSoc
 	fileSvc, err := fileService.Delete(ctx, c.User.UID, params)
 
 	if err != nil {
+		// The server never stored this path (e.g. a client-side rename that changes the extension
+		// deletes a temp name that was never uploaded). Ack idempotently so the client clears its
+		// pending-delete entry and releases the concurrency slot, instead of surfacing 459.
+		// No broadcast: other devices cannot hold a file the server never received.
+		// 服务端从未存过该路径（例如客户端改扩展名的改名会删除一个从未上传过的临时文件名）。
+		// 幂等回 Ack，让客户端清理待确认删除并释放并发槽位，而不是弹 459。不广播：服务端没收到过的文件，其他设备也无从持有。
+		if errors.Is(err, code.ErrorFileNotFound) {
+			c.ToResponse(fileDeleteNotFoundAck(params), string(FileDeleteAck))
+			return
+		}
 		h.respondError(c, code.ErrorFileDeleteFailed, err, "websocket_router.file.FileDelete.Delete")
 		return
 	}
@@ -472,6 +482,19 @@ func (h *FileWSHandler) FileDelete(c *pkgapp.WebsocketClient, msg *pkgapp.WebSoc
 			UpdatedTimestamp: fileSvc.UpdatedTimestamp,
 		},
 	).WithVault(params.Vault), true, FileSyncDelete)
+}
+
+// fileDeleteNotFoundAck builds the idempotent FileDeleteAck for a path the server has no record of.
+// lastTime stays 0 on purpose: the client only advances its sync watermark for non-zero values,
+// and a no-op delete must not move it.
+// fileDeleteNotFoundAck 为服务端无记录的路径构造幂等的 FileDeleteAck。
+// lastTime 刻意保持 0：客户端只对非零值推进同步水位线，空操作删除不得移动水位线。
+func fileDeleteNotFoundAck(params *dto.FileDeleteRequest) *code.Code {
+	return code.Success.WithData(dto.FileDeleteAckMessage{
+		LastTime: 0,
+		Path:     params.Path,
+		PathHash: params.PathHash,
+	}).WithVault(params.Vault).WithContext(params.Context)
 }
 
 // FileRename handles file rename request.

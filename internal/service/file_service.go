@@ -399,6 +399,13 @@ func (s *fileService) Delete(ctx context.Context, uid int64, params *dto.FileDel
 
 	file, err := s.fileRepo.GetByPathHash(ctx, params.PathHash, vaultID, uid)
 	if err != nil {
+		// Map "no such record" to ErrorFileNotFound (same as Rename) so callers can tell a
+		// never-synced path apart from a real DB failure; the WS layer turns it into an idempotent ack.
+		// 将「记录不存在」映射为 ErrorFileNotFound（与 Rename 一致），让调用方能区分「从未同步过的路径」
+		// 与真正的数据库故障；WS 层据此回幂等 Ack。
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, code.ErrorFileNotFound
+		}
 		return nil, err
 	}
 

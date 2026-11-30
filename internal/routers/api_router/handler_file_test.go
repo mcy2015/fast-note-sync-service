@@ -108,3 +108,24 @@ func TestFileHandler_Delete_Success(t *testing.T) {
 	assert.Equal(t, http.StatusOK, w.Code)
 	assertResponseCode(t, w, code.Success.Code())
 }
+
+// TestFileHandler_Delete_NotFound verifies a never-stored path surfaces as ErrorFileNotFound (455)
+// with a localized message instead of a raw "record not found" wrapped in 459.
+// TestFileHandler_Delete_NotFound 验证删除从未同步过的路径返回 ErrorFileNotFound（455），
+// 而非包裹 gorm 原文的 459。
+func TestFileHandler_Delete_NotFound(t *testing.T) {
+	mockSvc := new(svcmocks.MockFileService)
+
+	mockSvc.On("Delete", mock.Anything, int64(1), mock.AnythingOfType("*dto.FileDeleteRequest")).
+		Return(nil, code.ErrorFileNotFound)
+
+	handler := newTestFileHandler(mockSvc)
+	body := `{"vault":"main", "path":"never.tmp", "pathHash":"tmp_hash"}`
+	c, w := newFileTestContext("DELETE", "/api/file", body, 1)
+
+	handler.Delete(c)
+
+	assert.Equal(t, http.StatusOK, w.Code)
+	assertResponseCode(t, w, code.ErrorFileNotFound.Code())
+	assert.NotContains(t, w.Body.String(), "record not found")
+}
